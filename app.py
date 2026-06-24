@@ -1,13 +1,12 @@
 import os
+import shutil
 from dotenv import load_dotenv
 
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_google_genai import ChatGoogleGenerativeAI
-
 from langchain_community.vectorstores import Chroma
-
 from langchain.chains import RetrievalQA
 
 load_dotenv()
@@ -15,6 +14,10 @@ load_dotenv()
 # Load PDF
 loader = PyPDFLoader("data/ibep1.pdf")
 documents = loader.load()
+
+print(f"Pages loaded: {len(documents)}")
+print("\nFirst 500 characters:")
+print(documents[0].page_content[:500])
 
 # Split PDF
 text_splitter = RecursiveCharacterTextSplitter(
@@ -24,32 +27,41 @@ text_splitter = RecursiveCharacterTextSplitter(
 
 texts = text_splitter.split_documents(documents)
 
+print(f"\nChunks created: {len(texts)}")
+
+# Delete old Chroma database
+if os.path.exists("chroma_db"):
+    shutil.rmtree("chroma_db")
+
 # Embeddings
 embeddings = GoogleGenerativeAIEmbeddings(
     model="models/gemini-embedding-001"
 )
 
-# ChromaDB
+# Create Chroma DB
 vectorstore = Chroma.from_documents(
-    texts,
-    embeddings,
+    documents=texts,
+    embedding=embeddings,
     persist_directory="chroma_db"
 )
 
 # Retriever
-retriever = vectorstore.as_retriever()
+retriever = vectorstore.as_retriever(
+    search_kwargs={"k": 5}
+)
 
-# Gemini Model
+# Gemini
 llm = ChatGoogleGenerativeAI(
     model="gemini-2.5-flash",
     temperature=0,
-    max_output_tokens=100
+    max_output_tokens=2000
 )
-
 # QA Chain
 qa = RetrievalQA.from_chain_type(
     llm=llm,
-    retriever=retriever
+    chain_type="stuff",
+    retriever=retriever,
+    return_source_documents=True
 )
 
 print("\nPDF Chatbot Ready!")
@@ -61,7 +73,7 @@ while True:
     if question.lower() == "exit":
         break
 
-    answer = qa.run(question)
+    result = qa.invoke({"query": question})
 
-    print("\nBot:", answer)
+    print("\nBot:", result["result"])
     print()
